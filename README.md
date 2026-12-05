@@ -8,7 +8,7 @@ Hydroniq is an open-source platform designed to help communities report water-re
 
 Water leakage, broken handpumps, and other water infrastructure problems can waste valuable resources and affect communities. Hydroniq provides a central place to report these issues and monitor their progress.
 
-## ✨ Features
+##  Features
 
 - **Water Problem Reporting:** Submit reports about leaking taps, broken handpumps, and other water-related issues.
 - **Report Tracking:** View submitted reports and track their status.
@@ -18,7 +18,7 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 - **AI-Assisted Analysis:** Use a local Gemma model through Ollama to suggest issue categories, summarize reports, identify missing details, and recommend next steps.
 - **Human Review:** AI-generated suggestions are not treated as verified facts or official decisions.
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 - **Frontend:** React, Vite, JavaScript, CSS
 - **Backend:** Python, FastAPI
@@ -34,7 +34,7 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 
 > Note: The hosted backend and database support report management. The Ollama/Gemma analysis currently requires a machine where the local model is running; hosted AI analysis may be unavailable.
 
-## 🚀 Project Workflow
+## Project Workflow
 
 1. A community member submits a water problem report.
 2. The backend validates and stores the report in MongoDB.
@@ -42,7 +42,7 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 4. Reports can be reviewed and their statuses updated.
 5. The local AI model can assist with report analysis when available.
 
-## ⚙️ Backend Setup
+## Backend Setup
 
 1. Copy `backend/.env.example` to `backend/.env` and set `MONGODB_URI`, `YAGMAIL_USER`, and `YAGMAIL_PASSWORD`. Use a Gmail app password for Yagmail.
 2. Install backend dependencies with `pip install -r backend/requirements.txt`.
@@ -68,25 +68,14 @@ Deploy these as **two Vercel projects** from the same Git repository:
 5. The frontend's Node.js function at `frontend/api/proxy.js` forwards `/api/*` requests to the backend. `frontend/vercel.json` configures the routing; no backend URL is exposed to browser code.
 6. For local development, no frontend `.env` file is needed. Run the FastAPI server on port `8000` and the Vite dev server; Vite proxies `/api` requests to FastAPI.
 
-## 🌱 Open Source and Social Impact
+##  Open Source and Social Impact
 
 Hydroniq explores how open-source AI can help reduce repetitive administrative work while supporting water conservation and community reporting.
 
 By keeping the project open source, developers can inspect the implementation, suggest improvements, and adapt the platform to other communities and locations.
 
 
-
-## 👥 Team
-
-We collaborated on Hydroniq, combining our ideas and development efforts to build an AI-powered water problem reporting platform.
-
-- [**MD Nawedullah Saif**](https://github.com/mdnawedullah09) — Co-Developer
-- [**Jaya Patel**](https://github.com/jaya030888) — Co-Developer
-
-We shared responsibility for turning Hydroniq from an idea into a working application, focusing on community welfare, water conservation, and open-source AI.
-
-
-## 📌 Future Improvements
+##  Future Improvements
 
 - Improve deployment support for AI-assisted analysis.
 - Add more location-based insights.
