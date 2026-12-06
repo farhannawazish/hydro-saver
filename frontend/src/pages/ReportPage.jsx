@@ -56,6 +56,10 @@ function ReportPage() {
   const [description, setDescription] = useState('')
   const [reporterName, setReporterName] = useState('')
   const [reporterEmail, setReporterEmail] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
+  const [emailVerificationToken, setEmailVerificationToken] = useState('')
+  const [verificationSent, setVerificationSent] = useState(false)
+  const [verificationLoading, setVerificationLoading] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
@@ -115,11 +119,68 @@ function ReportPage() {
     }
   }
 
+  async function handleSendVerification() {
+    if (!reporterEmail.trim()) {
+      setError('Enter your email address before requesting a verification code.')
+      return
+    }
+
+    setError('')
+    setVerificationLoading(true)
+    setEmailVerificationToken('')
+    setVerificationSent(false)
+    try {
+      const response = await fetch(`${API_BASE_URL}/email-verifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: reporterEmail.trim() }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not send an email verification code.')
+      }
+      setVerificationSent(true)
+    } catch (err) {
+      setError(err.message || 'Could not send a verification code.')
+    } finally {
+      setVerificationLoading(false)
+    }
+  }
+
+  async function handleVerifyEmail() {
+    setError('')
+    setVerificationLoading(true)
+    try {
+      const response = await fetch(`${API_BASE_URL}/email-verifications/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: reporterEmail.trim(),
+          code: verificationCode.trim(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not verify this email address.')
+      }
+      setEmailVerificationToken(data.verification_token)
+      setVerificationCode('')
+    } catch (err) {
+      setError(err.message || 'Could not verify this email address.')
+    } finally {
+      setVerificationLoading(false)
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault()
 
     if (!area.trim() || !description.trim()) {
       setError('Please provide both the area and problem description.')
+      return
+    }
+    if (!emailVerificationToken) {
+      setError('Verify your email address before submitting your report.')
       return
     }
 
@@ -141,6 +202,7 @@ function ReportPage() {
           description: description.trim(),
           reporter_name: reporterName.trim() || null,
           reporter_email: reporterEmail.trim(),
+          email_verification_token: emailVerificationToken,
         }),
       })
 
@@ -170,6 +232,9 @@ function ReportPage() {
       setDescription('')
       setReporterName('')
       setReporterEmail('')
+      setVerificationCode('')
+      setEmailVerificationToken('')
+      setVerificationSent(false)
       setAiResult(null)
     } catch (err) {
       setError(
@@ -231,6 +296,13 @@ function ReportPage() {
                 : `Your report is saved, but we couldn't email a receipt to ${result.reporterEmail}. Keep your tracking ID above.`}
             </p>
             <Link to="/reports">View submitted reports</Link>
+            <button
+              type="button"
+              className="btn-secondary submit-another-button"
+              onClick={() => setResult(null)}
+            >
+              Submit another report
+            </button>
           </div>
         )}
 
@@ -241,7 +313,7 @@ function ReportPage() {
           </div>
         )}
 
-        <section className="report-form-card">
+        <section className="report-form-card" hidden={result?.success}>
           <div className="section-heading">
             <div>
               <p className="eyebrow">SECTION 1</p>
@@ -374,10 +446,62 @@ function ReportPage() {
                   className="form-input"
                   placeholder="you@example.com"
                   value={reporterEmail}
-                  onChange={(event) => setReporterEmail(event.target.value)}
+                  onChange={(event) => {
+                    setReporterEmail(event.target.value)
+                    setEmailVerificationToken('')
+                    setVerificationSent(false)
+                    setVerificationCode('')
+                  }}
                   maxLength={254}
                   required
                 />
+                <div className="email-verification-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleSendVerification}
+                    disabled={verificationLoading || loading || Boolean(emailVerificationToken)}
+                  >
+                    {emailVerificationToken
+                      ? 'Email verified'
+                      : verificationLoading
+                        ? 'Sending...'
+                        : 'Send verification code'}
+                  </button>
+                  {emailVerificationToken && (
+                    <span className="verification-confirmed" role="status">
+                      This email address is verified.
+                    </span>
+                  )}
+                </div>
+                {verificationSent && !emailVerificationToken && (
+                  <div className="verification-code-row">
+                    <label htmlFor="verificationCode">6-digit code</label>
+                    <div className="verification-code-controls">
+                      <input
+                        id="verificationCode"
+                        type="text"
+                        className="form-input"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        value={verificationCode}
+                        onChange={(event) => setVerificationCode(event.target.value)}
+                        aria-label="Email verification code"
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={handleVerifyEmail}
+                        disabled={verificationLoading || verificationCode.length !== 6}
+                      >
+                        {verificationLoading ? 'Checking...' : 'Verify email'}
+                      </button>
+                    </div>
+                    <p className="field-help">Check your inbox. The code expires in 10 minutes.</p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -427,7 +551,7 @@ function ReportPage() {
               <button
                 type="submit"
                 className="primary-button"
-                disabled={loading || aiLoading}
+                disabled={loading || aiLoading || !emailVerificationToken}
               >
                 {loading ? 'Submitting...' : 'Submit Water Problem Report'}
               </button>

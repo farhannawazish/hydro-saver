@@ -44,13 +44,17 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 
 ## Backend Setup
 
-1. Copy `backend/.env.example` to `backend/.env` and set `MONGODB_URI`, `YAGMAIL_USER`, and `YAGMAIL_PASSWORD`. Use a Gmail app password for Yagmail.
+1. Copy `backend/.env.example` to `backend/.env` and set `MONGODB_URI`, `YAGMAIL_USER`, `YAGMAIL_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_TOKEN_SECRET`. Use a Gmail app password for Yagmail and a unique random token secret.
 2. Install backend dependencies with `pip install -r backend/requirements.txt`.
 3. Check connectivity with `python backend/test_db.py`.
 4. Seed sample reports with `python backend/seed_demo_data.py`.
 5. Start the API with `cd backend && uvicorn main:app --reload`.
 
-Reporters must provide an email address. Hydroniq emails the reporter their report details and tracking ID; if email delivery fails, the report remains saved and the frontend still shows the receipt.
+Reporters must provide an email address and verify it with a one-time code sent through the configured Gmail account before submitting. Verification codes expire after 10 minutes, are single-use, and are limited to five incorrect attempts; each verified email can submit up to five reports per day. A successful submission is shown once, with an explicit option to start another report.
+
+Only an administrator can change report statuses. Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and a unique random `ADMIN_TOKEN_SECRET` (at least 32 characters) in the backend environment, then use **Admin Sign In** in the app. Admin sessions expire after eight hours. Configure these variables in the backend deployment environment as well as in local `backend/.env`; never commit real credentials.
+
+Hydroniq emails a colorful, mobile-friendly HTML receipt with the report details and tracking ID. If receipt delivery fails after the verified report is saved, the frontend still shows the tracking ID.
 The seed command is safe to rerun and creates clearly labeled demo reports; dashboard totals include them while identifying them as samples.
 Keep database and email credentials in `backend/.env`; do not commit them to `.env.example`.
 
@@ -58,7 +62,7 @@ Keep database and email credentials in `backend/.env`; do not commit them to `.e
 
 Deploy these as **two Vercel projects** from the same Git repository:
 
-1. **Deploy the backend:** create a Vercel project from this repository and set its Root Directory to `backend`. Vercel detects the FastAPI app in `main.py`. Add `MONGODB_URI`, `MONGODB_DATABASE`, `YAGMAIL_USER`, and `YAGMAIL_PASSWORD` under the backend project's **Settings → Environment Variables**, then deploy.
+1. **Deploy the backend:** create a Vercel project from this repository and set its Root Directory to `backend`. Vercel detects the FastAPI app in `main.py`. Add `MONGODB_URI`, `MONGODB_DATABASE`, `YAGMAIL_USER`, `YAGMAIL_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_TOKEN_SECRET` under the backend project's **Settings → Environment Variables**, then deploy.
 2. Copy the backend deployment's domain from its **Settings → Domains**, for example `https://your-backend.vercel.app`. Use only the origin; do not append `/api` or another path.
 3. **Configure the frontend:** create a second Vercel project from the same repository, set its Root Directory to `frontend`, and use the Vite framework preset. In the frontend project's **Settings → Environment Variables**, add:
    - **Name:** `BACKEND_API_URL`

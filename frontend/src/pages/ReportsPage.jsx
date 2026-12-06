@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { API_BASE_URL } from '../api'
+import { clearAdminToken, getAdminToken } from '../adminAuth'
 import Sidebar from '../components/Sidebar'
 import '../App.css'
 
@@ -13,6 +14,7 @@ function ReportsPage() {
   const [statusFilter, setStatusFilter] = useState('All')
   const [stateFilter, setStateFilter] = useState('All')
   const [districtFilter, setDistrictFilter] = useState('All')
+  const [adminToken, setAdminTokenState] = useState(getAdminToken)
 
   useEffect(() => {
     fetchReports()
@@ -56,12 +58,19 @@ function ReportsPage() {
 
       const response = await fetch(
         `${API_BASE_URL}/reports/${reportId}/status?status=${encodeURIComponent(newStatus)}`,
-        { method: 'PATCH' }
+        {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }
       )
 
       const data = await response.json()
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 503) {
+          clearAdminToken()
+          setAdminTokenState(null)
+        }
         throw new Error(data.detail || 'Could not update report status.')
       }
 
@@ -79,6 +88,11 @@ function ReportsPage() {
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  function handleAdminSignOut() {
+    clearAdminToken()
+    setAdminTokenState(null)
   }
 
   function formatDate(dateString) {
@@ -155,6 +169,22 @@ function ReportsPage() {
             File New Report
           </Link>
         </header>
+
+        <div className="admin-access-banner">
+          {adminToken ? (
+            <>
+              <span>Administrator session active. You can update report statuses.</span>
+              <button type="button" className="btn-secondary" onClick={handleAdminSignOut}>
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              <span>Report statuses are read-only. Sign in to manage report progress.</span>
+              <Link to="/admin" className="btn-secondary">Admin sign in</Link>
+            </>
+          )}
+        </div>
 
         <section className="reports-section">
           <div className="section-heading">
@@ -308,30 +338,28 @@ function ReportsPage() {
                     {report.description}
                   </p>
 
-                  <div className="report-status-controls">
-                    <label htmlFor={`status-${report.id}`}>
-                      Status:
-                    </label>
-
-                    <select
-                      id={`status-${report.id}`}
-                      value={report.status || 'Pending'}
-                      disabled={updatingId === report.id}
-                      onChange={(event) =>
-                        handleStatusUpdate(report.id, event.target.value)
-                      }
-                    >
-                      <option value="Pending">Pending</option>
-                      <option value="In Progress">In Progress</option>
-                      <option value="Resolved">Resolved</option>
-                    </select>
-
-                    {updatingId === report.id && (
-                      <span role="status" style={{ fontSize: '13px', color: '#0d9488', fontWeight: 600 }}>
-                        Updating...
-                      </span>
-                    )}
-                  </div>
+                  {adminToken && (
+                    <div className="report-status-controls">
+                      <label htmlFor={`status-${report.id}`}>Status:</label>
+                      <select
+                        id={`status-${report.id}`}
+                        value={report.status || 'Pending'}
+                        disabled={updatingId === report.id}
+                        onChange={(event) =>
+                          handleStatusUpdate(report.id, event.target.value)
+                        }
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Resolved">Resolved</option>
+                      </select>
+                      {updatingId === report.id && (
+                        <span role="status" className="updating-status">
+                          Updating...
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="water-report-meta">
                     <span>

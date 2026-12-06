@@ -929,3 +929,167 @@ footer,
     grid-template-columns: 1fr;
   }
 }
+
+.email-verification-actions,
+.verification-code-controls,
+.admin-access-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.email-verification-actions,
+.verification-code-row {
+  margin-top: 10px;
+}
+
+.verification-code-row > label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.verification-code-controls .form-input {
+  max-width: 180px;
+  letter-spacing: 0.18em;
+}
+
+.verification-confirmed {
+  color: #166534;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.submit-another-button {
+  margin: 8px 0 0 12px;
+}
+
+.admin-login-card {
+  max-width: 620px;
+  margin-top: 20px;
+  padding: 24px 28px;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-login-form {
+  display: grid;
+  gap: 18px;
+}
+
+.admin-access-banner {
+  justify-content: space-between;
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid #b7d9d2;
+  border-radius: var(--radius-sm);
+  background: #eaf6f3;
+  color: #24534d;
+  font-size: 14px;
+}
+
+.water-report-top > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-id {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.updating-status {
+  color: #0f766e;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+@media (max-width: 600px) {
+  .main-content {
+    padding: 18px 12px 36px;
+  }
+
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .topbar > a {
+    align-self: flex-start;
+  }
+
+  .report-form-card,
+  .reports-section,
+  .admin-login-card {
+    padding: 18px 14px;
+  }
+
+  .section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .water-report-card {
+    padding: 16px 14px;
+    min-width: 0;
+  }
+
+  .water-report-top {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .water-report-top > div {
+    justify-content: flex-start;
+  }
+
+  .water-report-meta {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .report-status-controls {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .report-status-controls select {
+    width: min(100%, 220px);
+  }
+
+  .report-search {
+    align-items: stretch;
+  }
+
+  .report-search input,
+  .status-filter {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .admin-access-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .submit-another-button {
+    margin-left: 0;
+  }
+}

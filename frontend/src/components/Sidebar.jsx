@@ -10,6 +10,7 @@ function Sidebar() {
     { to: '/report', label: 'Report Problem' },
     { to: '/analytics', label: 'Impact Analytics' },
     { to: '/area-monitoring', label: 'Area Monitoring' },
+    { to: '/admin', label: 'Admin Sign In' },
   ]
 
   return (

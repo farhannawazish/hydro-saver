@@ -5,6 +5,7 @@ import ReportPage from './pages/ReportPage'
 import ReportsPage from './pages/ReportsPage'
 import AnalyticsPage from './pages/AnalyticsPage'
 import AreaMonitoring from './pages/AreaMonitoring'
+import AdminPage from './pages/AdminPage'
 
 function App() {
   return (
@@ -15,6 +16,7 @@ function App() {
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/area-monitoring" element={<AreaMonitoring />} />
+        <Route path="/admin" element={<AdminPage />} />
       </Routes>
     </BrowserRouter>
   )
