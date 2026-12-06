@@ -1,15 +1,18 @@
 import os
 import unittest
 from datetime import datetime, timezone
+from email import message_from_string
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from bson import ObjectId
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+import yagmail
 
-from email_service import send_report_receipt
+from email_service import send_email_verification, send_report_receipt, send_report_status_update
 import main
 from seed_demo_data import DEMO_REPORTS, seed_demo_data
 
@@ -37,6 +40,16 @@ class FakeReports:
         self.created_at = datetime.now(timezone.utc)
         self.updated_document = None
         self.recent_report_count = 0
+        self.report_document = {
+            "_id": self.report_id,
+            "status": "Pending",
+            "reporter_email": "reporter@example.com",
+            "issue_type": "leak",
+            "area": "north",
+            "state": "Bihar",
+            "district": "Patna",
+            "created_at": self.created_at,
+        }
 
     def insert_one(self, document):
         self.inserted_document = document
@@ -66,7 +79,13 @@ class FakeReports:
 
     def find_one_and_update(self, query, update, return_document):
         self.updated_document = update
-        return {"_id": query["_id"], "status": update["$set"]["status"]}
+        self.report_document.update(update["$set"])
+        return self.report_document.copy()
+
+    def find_one(self, query):
+        if query["_id"] == self.report_id:
+            return self.report_document.copy()
+        return None
 
 
 class FakeVerifications:
@@ -128,6 +147,11 @@ class ReportEndpointTests(unittest.TestCase):
         self.email_patch = patch.object(main, "send_report_receipt", return_value=True)
         self.email_patch.start()
         self.addCleanup(self.email_patch.stop)
+        self.status_email_patch = patch.object(
+            main, "send_report_status_update", return_value=True
+        )
+        self.status_email_mock = self.status_email_patch.start()
+        self.addCleanup(self.status_email_patch.stop)
 
     def test_create_and_list_reports_use_string_object_ids(self):
         created = main.create_report(
@@ -137,6 +161,9 @@ class ReportEndpointTests(unittest.TestCase):
                 description=" pipe leak ",
                 reporter_email="reporter@example.com",
                 email_verification_token=self.verification_token,
+                latitude=25.5941,
+                longitude=85.1376,
+                location_accuracy_meters=12.4,
             )
         )
         listed = main.get_reports()
@@ -144,6 +171,10 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(created["report_id"], str(self.reports.report_id))
         self.assertEqual(self.reports.inserted_document["area"], "north")
         self.assertTrue(created["email_sent"])
+        self.assertEqual(created["created_at"], self.reports.inserted_document["created_at"].isoformat())
+        self.assertEqual(self.reports.inserted_document["latitude"], 25.5941)
+        self.assertEqual(self.reports.inserted_document["longitude"], 85.1376)
+        self.assertEqual(self.reports.inserted_document["location_accuracy_meters"], 12.4)
         self.assertEqual(
             self.reports.inserted_document["reporter_email"],
             "reporter@example.com",
@@ -151,6 +182,17 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(listed[0]["id"], str(self.reports.report_id))
         self.assertTrue(listed[0]["created_at"].endswith("+00:00"))
         self.assertNotIn("reporter_email", listed[0])
+
+    def test_report_coordinates_must_be_a_valid_pair(self):
+        with self.assertRaises(ValidationError):
+            main.ReportCreate(
+                issue_type="leak",
+                area="north",
+                description="pipe leak",
+                reporter_email="reporter@example.com",
+                email_verification_token=self.verification_token,
+                latitude=25.5941,
+            )
 
     def test_dashboard_and_issue_analytics_shapes(self):
         self.assertEqual(
@@ -168,10 +210,19 @@ class ReportEndpointTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "Resolved")
-        self.assertEqual(
-            self.reports.updated_document,
-            {"$set": {"status": "Resolved"}},
+        self.assertEqual(self.reports.updated_document["$set"]["status"], "Resolved")
+        self.assertIsInstance(
+            self.reports.updated_document["$set"]["status_updated_at"],
+            datetime,
         )
+        self.assertTrue(result["email_sent"])
+        self.status_email_mock.assert_called_once()
+
+    def test_unchanged_status_does_not_send_a_duplicate_email(self):
+        result = main.update_report_status(str(self.reports.report_id), "Pending")
+
+        self.assertFalse(result["email_sent"])
+        self.status_email_mock.assert_not_called()
 
         with patch.object(main, "get_database") as get_database:
             with self.assertRaises(HTTPException) as raised:
@@ -390,6 +441,11 @@ class ReportEndpointTests(unittest.TestCase):
                 description="<script>alert(1)</script>",
                 state="Example State",
                 district="Example District",
+                created_at=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+                reporter_name="Farhan",
+                latitude=25.5941,
+                longitude=85.1376,
+                location_accuracy_meters=12.4,
             )
 
         self.assertTrue(sent)
@@ -400,10 +456,85 @@ class ReportEndpointTests(unittest.TestCase):
         smtp.return_value.send.assert_called_once()
         contents = smtp.return_value.send.call_args.kwargs["contents"]
         self.assertIn("abc123", contents[0])
-        self.assertIn("background:#0f4c52", contents[1])
+        self.assertIsInstance(contents[0], yagmail.raw)
+        self.assertIn("HYDRONIQ", contents[1])
+        self.assertIn("Submitted", contents[1])
+        self.assertIn("Device-provided GPS", contents[1])
+        self.assertIn("25.594100, 85.137600", contents[1])
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", contents[1])
         self.assertNotIn("<script>", contents[1])
         smtp.return_value.close.assert_called_once()
+
+    def test_yagmail_message_contains_html_and_plain_text_alternatives(self):
+        contents = [
+            yagmail.raw("Hydroniq receipt | Report received"),
+            "<html><body><h1>Hydroniq receipt</h1></body></html>",
+        ]
+        mailer = yagmail.SMTP(
+            user="sender@example.com",
+            password="test-app-password",
+        )
+        _, message = mailer.prepare_send(
+            to="reporter@example.com",
+            subject="Test receipt",
+            contents=contents,
+        )
+        parts = message_from_string(message).walk()
+        content_types = [part.get_content_type() for part in parts]
+
+        self.assertIn("text/plain", content_types)
+        self.assertIn("text/html", content_types)
+
+    def test_status_update_email_includes_resolution_and_tracking_details(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "YAGMAIL_USER": "sender@example.com",
+                    "YAGMAIL_PASSWORD": "test-app-password",
+                },
+            ),
+            patch("email_service.yagmail.SMTP") as smtp,
+        ):
+            sent = send_report_status_update(
+                recipient="reporter@example.com",
+                report_id="abc123",
+                status="Resolved",
+                issue_type="leaking_tap",
+                area="North Ward",
+                state="Bihar",
+                district="Patna",
+                created_at=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+                updated_at=datetime(2026, 12, 6, 11, 0, tzinfo=timezone.utc),
+            )
+
+        self.assertTrue(sent)
+        contents = smtp.return_value.send.call_args.kwargs["contents"]
+        self.assertIn("marked this report as resolved", contents[0])
+        self.assertIsInstance(contents[0], yagmail.raw)
+        self.assertIn("Resolved", contents[1])
+        self.assertIn("abc123", contents[1])
+        smtp.return_value.close.assert_called_once()
+
+    def test_verification_email_contains_custom_html_and_plain_fallback(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "YAGMAIL_USER": "sender@example.com",
+                    "YAGMAIL_PASSWORD": "test-app-password",
+                },
+            ),
+            patch("email_service.yagmail.SMTP") as smtp,
+        ):
+            sent = send_email_verification("reporter@example.com", "413078")
+
+        self.assertTrue(sent)
+        contents = smtp.return_value.send.call_args.kwargs["contents"]
+        self.assertIsInstance(contents[0], yagmail.raw)
+        self.assertIn("YOUR VERIFICATION CODE", contents[1])
+        self.assertIn("413078", contents[1])
+        self.assertIn("background:#103e3e", contents[1])
 
     def test_receipt_reports_missing_yagmail_configuration(self):
         with (

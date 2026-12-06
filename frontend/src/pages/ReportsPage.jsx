@@ -15,6 +15,7 @@ function ReportsPage() {
   const [stateFilter, setStateFilter] = useState('All')
   const [districtFilter, setDistrictFilter] = useState('All')
   const [adminToken, setAdminTokenState] = useState(getAdminToken)
+  const [statusNotice, setStatusNotice] = useState('')
 
   useEffect(() => {
     fetchReports()
@@ -55,6 +56,7 @@ function ReportsPage() {
     try {
       setUpdatingId(reportId)
       setError('')
+      setStatusNotice('')
 
       const response = await fetch(
         `${API_BASE_URL}/reports/${reportId}/status?status=${encodeURIComponent(newStatus)}`,
@@ -74,6 +76,13 @@ function ReportsPage() {
         throw new Error(data.detail || 'Could not update report status.')
       }
 
+      setStatusNotice(
+        data.message === 'Report status is unchanged.'
+          ? 'The report already has that status.'
+          : data.email_sent
+            ? 'Status updated. The reporter was notified by email.'
+            : 'Status updated, but the reporter notification email could not be sent.'
+      )
       setReports((currentReports) =>
         currentReports.map((report) =>
           report.id === reportId
@@ -185,6 +194,12 @@ function ReportsPage() {
             </>
           )}
         </div>
+
+        {statusNotice && (
+          <div className="status-update-notice" role="status">
+            {statusNotice}
+          </div>
+        )}
 
         <section className="reports-section">
           <div className="section-heading">

@@ -50,11 +50,11 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 4. Seed sample reports with `python backend/seed_demo_data.py`.
 5. Start the API with `cd backend && uvicorn main:app --reload`.
 
-Reporters must provide an email address and verify it with a one-time code sent through the configured Gmail account before submitting. Verification codes expire after 10 minutes, are single-use, and are limited to five incorrect attempts; each verified email can submit up to five reports per day. A successful submission is shown once, with an explicit option to start another report.
+Reporters must provide an email address and verify it with a one-time code sent through the configured Gmail account before submitting. Verification codes expire after 10 minutes, are single-use, and are limited to five incorrect attempts; each verified email can submit up to five reports per day. A successful submission shows a dated receipt with a print / Save as PDF option. Reporters may choose to share approximate device GPS coordinates; location permission is requested only after they click the location button.
 
 Only an administrator can change report statuses. Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and a unique random `ADMIN_TOKEN_SECRET` (at least 32 characters) in the backend environment, then use **Admin Sign In** in the app. Admin sessions expire after eight hours. Configure these variables in the backend deployment environment as well as in local `backend/.env`; never commit real credentials.
 
-Hydroniq emails a colorful, mobile-friendly HTML receipt with the report details and tracking ID. If receipt delivery fails after the verified report is saved, the frontend still shows the tracking ID.
+Hydroniq sends branded, mobile-friendly HTML emails with a plain-text fallback for verification codes and report receipts. When an administrator changes a report's status, the reporter receives an email update; unchanged statuses do not trigger duplicate emails. If receipt delivery fails after the verified report is saved, the frontend still shows the tracking ID.
 The seed command is safe to rerun and creates clearly labeled demo reports; dashboard totals include them while identifying them as samples.
 Keep database and email credentials in `backend/.env`; do not commit them to `.env.example`.
 

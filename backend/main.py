@@ -14,12 +14,16 @@ from email_validator import EmailNotValidError, validate_email
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 
 from database import get_database
-from email_service import send_email_verification, send_report_receipt
+from email_service import (
+    send_email_verification,
+    send_report_receipt,
+    send_report_status_update,
+)
 
 
 app = FastAPI(
@@ -36,8 +40,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        "https://hydroniq-theta.vercel.app",
-        "https://hydroniq-a3wdxtqkf-agriwise.vercel.app"
+        "https://hydro-saver-kxwu.vercel.app/"
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -53,6 +56,17 @@ class ReportDetails(BaseModel):
     reporter_name: str | None = Field(default=None, max_length=100)
     state: str | None = Field(default=None, max_length=100)
     district: str | None = Field(default=None, max_length=100)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    location_accuracy_meters: float | None = Field(default=None, ge=0, le=500_000)
+
+    @model_validator(mode="after")
+    def validate_coordinates(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Latitude and longitude must be provided together.")
+        if self.latitude is None and self.location_accuracy_meters is not None:
+            raise ValueError("Location accuracy requires coordinates.")
+        return self
 
 
 class ReportCreate(ReportDetails):
@@ -352,8 +366,11 @@ def create_report(report: ReportCreate):
                 "reporter_email": email,
                 "state": report.state.strip() if report.state else None,
                 "district": report.district.strip() if report.district else None,
+                "latitude": report.latitude,
+                "longitude": report.longitude,
+                "location_accuracy_meters": report.location_accuracy_meters,
                 "status": "Pending",
-                "created_at": datetime.now(timezone.utc),
+                "created_at": now,
             }
         )
         report_id = str(result.inserted_id)
@@ -365,6 +382,11 @@ def create_report(report: ReportCreate):
             description=report.description.strip(),
             state=report.state.strip() if report.state else None,
             district=report.district.strip() if report.district else None,
+            created_at=now,
+            reporter_name=report.reporter_name.strip() if report.reporter_name else None,
+            latitude=report.latitude,
+            longitude=report.longitude,
+            location_accuracy_meters=report.location_accuracy_meters,
         )
 
         return {
@@ -372,6 +394,10 @@ def create_report(report: ReportCreate):
             "report_id": report_id,
             "status": "Pending",
             "email_sent": email_sent,
+            "created_at": now.isoformat(),
+            "latitude": report.latitude,
+            "longitude": report.longitude,
+            "location_accuracy_meters": report.location_accuracy_meters,
         }
 
     except HTTPException:
@@ -550,6 +576,8 @@ def get_reports():
             report["id"] = str(report.pop("_id"))
             if report.get("created_at"):
                 report["created_at"] = report["created_at"].isoformat()
+            if report.get("status_updated_at"):
+                report["status_updated_at"] = report["status_updated_at"].isoformat()
         return reports
 
     except (PyMongoError, RuntimeError) as error:
@@ -582,18 +610,50 @@ def update_report_status(report_id: str, status: str):
         raise HTTPException(status_code=400, detail="Invalid report ID.") from None
 
     try:
-        updated_report = get_database()["reports"].find_one_and_update(
+        reports = get_database()["reports"]
+        current_report = reports.find_one({"_id": object_id})
+        if current_report is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+        if current_report.get("status", "Pending") == status:
+            return {
+                "message": "Report status is unchanged.",
+                "report_id": report_id,
+                "status": status,
+                "email_sent": False,
+            }
+
+        updated_at = datetime.now(timezone.utc)
+        updated_report = reports.find_one_and_update(
             {"_id": object_id},
-            {"$set": {"status": status}},
+            {"$set": {"status": status, "status_updated_at": updated_at}},
             return_document=ReturnDocument.AFTER,
         )
         if updated_report is None:
             raise HTTPException(status_code=404, detail="Report not found")
 
+        email_sent = False
+        if updated_report.get("reporter_email") and not updated_report.get("is_demo"):
+            email_sent = send_report_status_update(
+                recipient=updated_report["reporter_email"],
+                report_id=report_id,
+                status=status,
+                issue_type=updated_report.get("issue_type", "Water problem"),
+                area=updated_report.get("area", ""),
+                state=updated_report.get("state"),
+                district=updated_report.get("district"),
+                created_at=updated_report.get("created_at"),
+                updated_at=updated_at,
+                latitude=updated_report.get("latitude"),
+                longitude=updated_report.get("longitude"),
+                location_accuracy_meters=updated_report.get("location_accuracy_meters"),
+            )
+
         return {
             "message": "Report status updated successfully",
             "report_id": report_id,
             "status": updated_report["status"],
+            "status_updated_at": updated_at.isoformat(),
+            "email_sent": email_sent,
         }
 
     except HTTPException:

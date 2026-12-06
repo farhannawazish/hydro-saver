@@ -48,6 +48,20 @@ const issueTypes = [
   { value: 'other', label: 'Other water problem' },
 ]
 
+function formatReceiptDate(value) {
+  const date = value ? new Date(value) : null
+  if (!date || Number.isNaN(date.getTime())) return 'Date unavailable'
+
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(date)
+}
+
 function ReportPage() {
   const [issueType, setIssueType] = useState('leaking_tap')
   const [state, setState] = useState('')
@@ -60,6 +74,9 @@ function ReportPage() {
   const [emailVerificationToken, setEmailVerificationToken] = useState('')
   const [verificationSent, setVerificationSent] = useState(false)
   const [verificationLoading, setVerificationLoading] = useState(false)
+  const [geoLocation, setGeoLocation] = useState(null)
+  const [locationLoading, setLocationLoading] = useState(false)
+  const [locationMessage, setLocationMessage] = useState('')
 
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
@@ -172,6 +189,36 @@ function ReportPage() {
     }
   }
 
+  function handleGetLocation() {
+    if (!navigator.geolocation) {
+      setLocationMessage('Device location is unavailable in this browser.')
+      return
+    }
+
+    setLocationLoading(true)
+    setLocationMessage('')
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setGeoLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+        })
+        setLocationMessage('Approximate device location added to this report.')
+        setLocationLoading(false)
+      },
+      (geoError) => {
+        setLocationMessage(
+          geoError.code === geoError.PERMISSION_DENIED
+            ? 'Location permission was denied. You can still submit an area and district.'
+            : 'Could not detect your location. You can still submit an area and district.'
+        )
+        setLocationLoading(false)
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+    )
+  }
+
   async function handleSubmit(event) {
     event.preventDefault()
 
@@ -203,6 +250,9 @@ function ReportPage() {
           reporter_name: reporterName.trim() || null,
           reporter_email: reporterEmail.trim(),
           email_verification_token: emailVerificationToken,
+          latitude: geoLocation?.latitude ?? null,
+          longitude: geoLocation?.longitude ?? null,
+          location_accuracy_meters: geoLocation?.accuracy ?? null,
         }),
       })
 
@@ -222,7 +272,12 @@ function ReportPage() {
         state,
         description: description.trim(),
         reporterEmail: reporterEmail.trim(),
+        reporterName: reporterName.trim() || 'Anonymous',
         emailSent: data.email_sent === true,
+        createdAt: data.created_at ?? null,
+        latitude: data.latitude ?? null,
+        longitude: data.longitude ?? null,
+        locationAccuracyMeters: data.location_accuracy_meters ?? null,
       })
 
       setIssueType('leaking_tap')
@@ -235,6 +290,8 @@ function ReportPage() {
       setVerificationCode('')
       setEmailVerificationToken('')
       setVerificationSent(false)
+      setGeoLocation(null)
+      setLocationMessage('')
       setAiResult(null)
     } catch (err) {
       setError(
@@ -252,6 +309,14 @@ function ReportPage() {
         aiResult?.result ||
         aiResult?.message ||
         (aiResult ? JSON.stringify(aiResult, null, 2) : '')
+
+  const reportCoordinates =
+    result?.latitude != null && result?.longitude != null
+      ? `${result.latitude.toFixed(6)}, ${result.longitude.toFixed(6)}`
+      : null
+  const mapUrl = reportCoordinates
+    ? `https://www.openstreetmap.org/?mlat=${result.latitude}&mlon=${result.longitude}#map=16/${result.latitude}/${result.longitude}`
+    : null
 
   return (
     <div className="app">
@@ -277,33 +342,109 @@ function ReportPage() {
         </header>
 
         {result?.success && (
-          <div className="alert-success" role="status">
-            <h2>Report submitted successfully</h2>
-            <p>{result.message}</p>
-            {result.reportId != null && (
-              <p><strong>Tracking ID: #{result.reportId}</strong></p>
-            )}
-            <p><strong>Issue:</strong> {result.issueType}</p>
-            <p>
-              <strong>Location:</strong>{' '}
-              {[result.area, result.district, result.state].filter(Boolean).join(', ')}
-            </p>
-            <p><strong>Description:</strong> {result.description}</p>
-            <p><strong>Status:</strong> Pending</p>
-            <p>
-              {result.emailSent
-                ? `A receipt was emailed to ${result.reporterEmail}.`
-                : `Your report is saved, but we couldn't email a receipt to ${result.reporterEmail}. Keep your tracking ID above.`}
-            </p>
-            <Link to="/reports">View submitted reports</Link>
-            <button
-              type="button"
-              className="btn-secondary submit-another-button"
-              onClick={() => setResult(null)}
-            >
-              Submit another report
-            </button>
-          </div>
+          <section className="receipt-printable" aria-labelledby="receipt-title" role="status">
+            <header className="receipt-brand-header">
+              <div className="receipt-brand">
+                <span className="receipt-brand-mark" aria-hidden="true">H</span>
+                <span>
+                  <strong>HYDRONIQ</strong>
+                  <small>WATER · COMMUNITY · ACTION</small>
+                </span>
+              </div>
+              <span className="receipt-status-badge">Pending review</span>
+            </header>
+
+            <div className="receipt-body">
+              <p className="eyebrow">WATER REPORT · SUBMISSION RECEIPT</p>
+              <h2 id="receipt-title">Your report is on record</h2>
+              <p className="receipt-intro">
+                Thank you for helping your community protect its water resources.
+                Save this receipt to refer to your report later.
+              </p>
+
+              <div className="receipt-tracking">
+                <span>TRACKING NUMBER</span>
+                <strong>#{result.reportId || 'Unavailable'}</strong>
+              </div>
+
+              <dl className="receipt-details">
+                <div>
+                  <dt>Submitted</dt>
+                  <dd>{formatReceiptDate(result.createdAt)}</dd>
+                </div>
+                <div>
+                  <dt>Issue type</dt>
+                  <dd>{result.issueType}</dd>
+                </div>
+                <div>
+                  <dt>Reported location</dt>
+                  <dd>
+                    {[result.area, result.district, result.state].filter(Boolean).join(', ')}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Reporter</dt>
+                  <dd>{result.reporterName}</dd>
+                </div>
+                <div>
+                  <dt>Receipt sent to</dt>
+                  <dd>{result.reporterEmail}</dd>
+                </div>
+                <div>
+                  <dt>Current status</dt>
+                  <dd>Pending review</dd>
+                </div>
+              </dl>
+
+              <div className="receipt-description">
+                <h3>Problem description</h3>
+                <p>{result.description}</p>
+              </div>
+
+              {reportCoordinates && (
+                <div className="receipt-location">
+                  <div>
+                    <h3>Device-provided location</h3>
+                    <p>{reportCoordinates}</p>
+                    {result.locationAccuracyMeters != null && (
+                      <small>
+                        Approximate accuracy: ±{Math.round(result.locationAccuracyMeters)} m.
+                        Device location is not independently verified.
+                      </small>
+                    )}
+                  </div>
+                  <a href={mapUrl} target="_blank" rel="noreferrer">
+                    View map
+                  </a>
+                </div>
+              )}
+
+              <p className="receipt-email-notice">
+                {result.emailSent
+                  ? `A detailed receipt has been sent to ${result.reporterEmail}. We will email you when the report status changes.`
+                  : `Your report is saved, but we could not email a receipt to ${result.reporterEmail}. Keep your tracking number above.`}
+              </p>
+
+              <div className="receipt-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => window.print()}
+                >
+                  Print / Save as PDF
+                </button>
+                <Link to="/reports" className="btn-secondary">View reports</Link>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setResult(null)}
+                >
+                  Submit another report
+                </button>
+                <span>Choose “Save as PDF” in the print dialog to download a PDF copy.</span>
+              </div>
+            </div>
+          </section>
         )}
 
         {error && (
@@ -406,6 +547,44 @@ function ReportPage() {
                   maxLength={150}
                   required
                 />
+              </div>
+
+              <div className="form-group form-group-full location-capture">
+                <label>Optional device location</label>
+                <p className="field-help">
+                  Share approximate GPS coordinates to help responders locate the issue.
+                  Your browser will ask permission first.
+                </p>
+                {geoLocation ? (
+                  <div className="captured-location">
+                    <span>
+                      {geoLocation.latitude.toFixed(6)}, {geoLocation.longitude.toFixed(6)}
+                      {' '}· ±{Math.round(geoLocation.accuracy)} m
+                    </span>
+                    <button
+                      type="button"
+                      className="clear-search-button"
+                      onClick={() => {
+                        setGeoLocation(null)
+                        setLocationMessage('')
+                      }}
+                    >
+                      Remove location
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary location-button"
+                    onClick={handleGetLocation}
+                    disabled={locationLoading || loading}
+                  >
+                    {locationLoading ? 'Detecting location...' : 'Use my current location'}
+                  </button>
+                )}
+                {locationMessage && (
+                  <p className="field-help" role="status">{locationMessage}</p>
+                )}
               </div>
 
               <div className="form-group form-group-full">
