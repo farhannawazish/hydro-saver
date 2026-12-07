@@ -3,13 +3,11 @@ import hashlib
 import hmac
 import json
 import os
-import secrets
 from datetime import datetime, timedelta, timezone
 
 import ollama
 from bson import ObjectId
 from bson.errors import InvalidId
-from email_validator import EmailNotValidError, validate_email
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +18,6 @@ from pymongo.errors import PyMongoError
 
 from database import get_database
 from email_service import (
-    send_email_verification,
     send_report_receipt,
     send_report_status_update,
 )
@@ -71,15 +68,6 @@ class ReportDetails(BaseModel):
 
 class ReportCreate(ReportDetails):
     reporter_email: EmailStr
-    email_verification_token: str = Field(min_length=32, max_length=128)
-
-
-class EmailVerificationRequest(BaseModel):
-    email: EmailStr
-
-
-class EmailVerificationConfirm(EmailVerificationRequest):
-    code: str = Field(pattern=r"^\d{6}$")
 
 
 class AdminLogin(BaseModel):
@@ -88,15 +76,7 @@ class AdminLogin(BaseModel):
 
 
 admin_bearer = HTTPBearer(auto_error=False)
-EMAIL_CODE_TTL = timedelta(minutes=10)
-EMAIL_CODE_COOLDOWN = timedelta(seconds=60)
-EMAIL_CODE_MAX_ATTEMPTS = 5
 DAILY_REPORT_LIMIT = 5
-_verification_expiry_index_ready = False
-
-
-def _email_hash(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _encode_token(payload: dict, secret: str) -> str:
@@ -156,108 +136,6 @@ def require_admin(
     if payload is None:
         raise HTTPException(status_code=401, detail="Admin session is invalid or expired.")
     return payload["sub"]
-
-
-@app.post("/api/email-verifications")
-def request_email_verification(request: EmailVerificationRequest):
-    global _verification_expiry_index_ready
-    email = str(request.email).strip().lower()
-    try:
-        validate_email(email, check_deliverability=True)
-    except EmailNotValidError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
-
-    now = datetime.now(timezone.utc)
-    try:
-        verifications = get_database()["email_verifications"]
-        if not _verification_expiry_index_ready:
-            verifications.create_index("expires_at", expireAfterSeconds=0)
-            _verification_expiry_index_ready = True
-        existing = verifications.find_one({"email": email})
-        if existing and existing.get("sent_at") and now - existing["sent_at"] < EMAIL_CODE_COOLDOWN:
-            raise HTTPException(
-                status_code=429,
-                detail="A verification code was just sent. Please wait before requesting another.",
-            )
-
-        code = f"{secrets.randbelow(1_000_000):06d}"
-        verifications.update_one(
-            {"email": email},
-            {
-                "$set": {
-                    "email": email,
-                    "code_hash": _email_hash(code),
-                    "sent_at": now,
-                    "expires_at": now + EMAIL_CODE_TTL,
-                    "attempts": 0,
-                },
-                "$unset": {"token_hash": "", "verified_until": ""},
-            },
-            upsert=True,
-        )
-        if not send_email_verification(email, code):
-            verifications.delete_one({"email": email})
-            raise HTTPException(
-                status_code=503,
-                detail="Could not send a verification email. Please try again later.",
-            )
-    except HTTPException:
-        raise
-    except (PyMongoError, RuntimeError) as error:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Email verification is unavailable ({type(error).__name__}).",
-        ) from None
-
-    return {"message": "A verification code was sent to your email address."}
-
-
-@app.post("/api/email-verifications/confirm")
-def confirm_email_verification(request: EmailVerificationConfirm):
-    email = str(request.email).strip().lower()
-    now = datetime.now(timezone.utc)
-    try:
-        verifications = get_database()["email_verifications"]
-        record = verifications.find_one({"email": email})
-        if record is None:
-            raise HTTPException(status_code=400, detail="Request a new verification code.")
-        if not record.get("code_hash"):
-            raise HTTPException(status_code=400, detail="Request a new verification code.")
-        if record.get("expires_at") is None or record["expires_at"] <= now:
-            verifications.delete_one({"email": email})
-            raise HTTPException(status_code=400, detail="The verification code has expired.")
-        if record.get("attempts", 0) >= EMAIL_CODE_MAX_ATTEMPTS:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many incorrect codes. Request a new verification code.",
-            )
-        if not hmac.compare_digest(
-            record.get("code_hash", ""),
-            _email_hash(request.code),
-        ):
-            verifications.update_one({"email": email}, {"$inc": {"attempts": 1}})
-            raise HTTPException(status_code=400, detail="The verification code is incorrect.")
-
-        token = secrets.token_urlsafe(32)
-        verifications.update_one(
-            {"email": email},
-            {
-                "$set": {
-                    "token_hash": _email_hash(token),
-                    "verified_until": now + EMAIL_CODE_TTL,
-                },
-                "$unset": {"code_hash": ""},
-            },
-        )
-    except HTTPException:
-        raise
-    except (PyMongoError, RuntimeError) as error:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Email verification is unavailable ({type(error).__name__}).",
-        ) from None
-
-    return {"verification_token": token}
 
 
 @app.post("/api/admin/login")
@@ -329,18 +207,6 @@ def create_report(report: ReportCreate):
         database = get_database()
         email = str(report.reporter_email).strip().lower()
         now = datetime.now(timezone.utc)
-        verification = database["email_verifications"].find_one_and_delete(
-            {
-                "email": email,
-                "token_hash": _email_hash(report.email_verification_token),
-                "verified_until": {"$gt": now},
-            }
-        )
-        if verification is None:
-            raise HTTPException(
-                status_code=403,
-                detail="Verify your email address before submitting a report.",
-            )
 
         reports = database["reports"]
         recent_report_count = reports.count_documents(

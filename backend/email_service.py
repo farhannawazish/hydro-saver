@@ -97,32 +97,6 @@ def _coordinates(latitude: float | None, longitude: float | None) -> str | None:
     return f"{latitude:.6f}, {longitude:.6f}"
 
 
-def send_email_verification(recipient: str, code: str) -> bool:
-    html_content = _email_shell(
-        "Your Hydroniq verification code expires in 10 minutes.",
-        "Confirm your email to continue",
-        f"""\
-          <p style="margin:0 0 20px;color:#476361;font-size:15px;line-height:1.7;">Use this one-time code to verify the email address for your water report. It confirms you can receive updates about the report.</p>
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;border:1px solid #f1d4b8;border-radius:14px;background:#fff7ed;">
-            <tr><td align="center" style="padding:9px 16px 0;color:#a35b2e;font-size:11px;font-weight:bold;letter-spacing:1.5px;">YOUR VERIFICATION CODE</td></tr>
-            <tr><td align="center" style="padding:8px 16px 18px;color:#173b3b;font-size:36px;font-weight:bold;letter-spacing:9px;">{escape(code)}</td></tr>
-          </table>
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-left:4px solid #d67a42;background:#fffaf4;">
-            <tr><td style="padding:12px 14px;color:#775841;font-size:13px;line-height:1.6;"><strong>Expires in 10 minutes.</strong> Hydroniq will never ask you to share this code with another person. If you did not request it, you can ignore this email.</td></tr>
-          </table>""",
-    )
-    plain_text = (
-        f"Your Hydroniq email verification code is {code}. "
-        "It expires in 10 minutes. If you did not request it, ignore this email."
-    )
-    return _send_email(
-        recipient,
-        "Your Hydroniq email verification code",
-        plain_text,
-        html_content,
-    )
-
-
 def send_report_receipt(
     recipient: str,
     report_id: str,

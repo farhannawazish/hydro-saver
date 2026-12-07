@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import yagmail
 
-from email_service import send_email_verification, send_report_receipt, send_report_status_update
+from email_service import send_report_receipt, send_report_status_update
 import main
 from seed_demo_data import DEMO_REPORTS, seed_demo_data
 
@@ -88,57 +88,10 @@ class FakeReports:
         return None
 
 
-class FakeVerifications:
-    def __init__(self):
-        self.documents = {}
-        self.indexes = []
-
-    def create_index(self, field, expireAfterSeconds):
-        self.indexes.append((field, expireAfterSeconds))
-
-    def find_one(self, query):
-        return self.documents.get(query["email"])
-
-    def update_one(self, query, update, upsert=False):
-        record = self.documents.setdefault(query["email"], {})
-        record.update(update.get("$set", {}))
-        for key in update.get("$unset", {}):
-            record.pop(key, None)
-        if "$inc" in update:
-            for key, amount in update["$inc"].items():
-                record[key] = record.get(key, 0) + amount
-        return SimpleNamespace(upserted_id=None)
-
-    def delete_one(self, query):
-        self.documents.pop(query["email"], None)
-
-    def find_one_and_delete(self, query):
-        record = self.documents.get(query["email"])
-        if (
-            record is None
-            or record.get("token_hash") != query["token_hash"]
-            or record.get("verified_until") <= query["verified_until"]["$gt"]
-        ):
-            return None
-        return self.documents.pop(query["email"])
-
-
 class ReportEndpointTests(unittest.TestCase):
     def setUp(self):
         self.reports = FakeReports()
-        self.verifications = FakeVerifications()
-        token = "v" * 43
-        self.verifications.documents["reporter@example.com"] = {
-            "email": "reporter@example.com",
-            "token_hash": main._email_hash(token),
-            "verified_until": datetime.now(timezone.utc).replace(microsecond=0)
-            + main.EMAIL_CODE_TTL,
-        }
-        self.database = {
-            "reports": self.reports,
-            "email_verifications": self.verifications,
-        }
-        self.verification_token = token
+        self.database = {"reports": self.reports}
         self.database_patch = patch.object(
             main, "get_database", return_value=self.database
         )
@@ -160,7 +113,6 @@ class ReportEndpointTests(unittest.TestCase):
                 area=" north ",
                 description=" pipe leak ",
                 reporter_email="reporter@example.com",
-                email_verification_token=self.verification_token,
                 latitude=25.5941,
                 longitude=85.1376,
                 location_accuracy_meters=12.4,
@@ -190,9 +142,31 @@ class ReportEndpointTests(unittest.TestCase):
                 area="north",
                 description="pipe leak",
                 reporter_email="reporter@example.com",
-                email_verification_token=self.verification_token,
                 latitude=25.5941,
             )
+
+    def test_report_requires_a_valid_email_format(self):
+        with self.assertRaises(ValidationError):
+            main.ReportCreate(
+                issue_type="leak",
+                area="north",
+                description="pipe leak",
+                reporter_email="not-an-email",
+            )
+
+    def test_email_verification_routes_are_removed(self):
+        client = TestClient(main.app)
+        request_code = client.post(
+            "/api/email-verifications",
+            json={"email": "reporter@example.com"},
+        )
+        confirm_code = client.post(
+            "/api/email-verifications/confirm",
+            json={"email": "reporter@example.com", "code": "123456"},
+        )
+
+        self.assertEqual(request_code.status_code, 404)
+        self.assertEqual(confirm_code.status_code, 404)
 
     def test_dashboard_and_issue_analytics_shapes(self):
         self.assertEqual(
@@ -239,7 +213,6 @@ class ReportEndpointTests(unittest.TestCase):
                     area="north",
                     description="pipe leak",
                     reporter_email="reporter@example.com",
-                    email_verification_token=self.verification_token,
                 )
             )
 
@@ -249,22 +222,6 @@ class ReportEndpointTests(unittest.TestCase):
             self.reports.inserted_document["reporter_email"],
             "reporter@example.com",
         )
-        self.assertNotIn("reporter@example.com", self.verifications.documents)
-
-    def test_report_requires_a_single_use_email_verification(self):
-        self.verifications.documents.clear()
-        with self.assertRaises(HTTPException) as raised:
-            main.create_report(
-                main.ReportCreate(
-                    issue_type="leak",
-                    area="north",
-                    description="pipe leak",
-                    reporter_email="reporter@example.com",
-                    email_verification_token=self.verification_token,
-                )
-            )
-
-        self.assertEqual(raised.exception.status_code, 403)
 
     def test_daily_email_report_limit(self):
         self.reports.recent_report_count = main.DAILY_REPORT_LIMIT
@@ -275,87 +232,11 @@ class ReportEndpointTests(unittest.TestCase):
                     area="north",
                     description="pipe leak",
                     reporter_email="reporter@example.com",
-                    email_verification_token=self.verification_token,
                 )
             )
 
         self.assertEqual(raised.exception.status_code, 429)
         self.assertIsNone(getattr(self.reports, "inserted_document", None))
-
-    def test_email_verification_returns_single_use_submission_token(self):
-        email = "reporter@example.com"
-        code = "123456"
-        self.verifications.documents[email] = {
-            "email": email,
-            "code_hash": main._email_hash(code),
-            "expires_at": datetime.now(timezone.utc) + main.EMAIL_CODE_TTL,
-            "attempts": 0,
-        }
-        result = main.confirm_email_verification(
-            main.EmailVerificationConfirm(email=email, code=code)
-        )
-        record = self.verifications.documents[email]
-
-        self.assertEqual(len(result["verification_token"]), 43)
-        self.assertEqual(
-            record["token_hash"], main._email_hash(result["verification_token"])
-        )
-        self.assertNotIn("code_hash", record)
-
-    def test_incorrect_email_codes_are_limited(self):
-        email = "reporter@example.com"
-        self.verifications.documents[email] = {
-            "email": email,
-            "code_hash": main._email_hash("123456"),
-            "expires_at": datetime.now(timezone.utc) + main.EMAIL_CODE_TTL,
-            "attempts": 0,
-        }
-        for _ in range(main.EMAIL_CODE_MAX_ATTEMPTS):
-            with self.assertRaises(HTTPException) as raised:
-                main.confirm_email_verification(
-                    main.EmailVerificationConfirm(email=email, code="654321")
-                )
-            self.assertEqual(raised.exception.status_code, 400)
-
-        with self.assertRaises(HTTPException) as raised:
-            main.confirm_email_verification(
-                main.EmailVerificationConfirm(email=email, code="654321")
-            )
-        self.assertEqual(raised.exception.status_code, 429)
-
-    def test_email_verification_sends_code_and_stores_only_its_hash(self):
-        email = "reporter@example.com"
-        with (
-            patch.object(main, "validate_email") as validate,
-            patch.object(main, "send_email_verification", return_value=True) as send,
-            patch.object(main.secrets, "randbelow", return_value=123456),
-        ):
-            result = main.request_email_verification(
-                main.EmailVerificationRequest(email=email)
-            )
-
-        self.assertIn("sent", result["message"])
-        validate.assert_called_once_with(email, check_deliverability=True)
-        send.assert_called_once_with(email, "123456")
-        self.assertEqual(
-            self.verifications.documents[email]["code_hash"],
-            main._email_hash("123456"),
-        )
-        self.assertNotIn("123456", str(self.verifications.documents[email]))
-
-    def test_email_verification_request_is_rate_limited(self):
-        email = "reporter@example.com"
-        self.verifications.documents[email] = {
-            "email": email,
-            "sent_at": datetime.now(timezone.utc),
-        }
-        with patch.object(main, "validate_email"):
-            with self.assertRaises(HTTPException) as raised:
-                main.request_email_verification(
-                    main.EmailVerificationRequest(email=email)
-                )
-
-        self.assertEqual(raised.exception.status_code, 429)
 
     def test_admin_login_token_is_required_for_status_management(self):
         with patch.dict(
@@ -515,26 +396,6 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertIn("Resolved", contents[1])
         self.assertIn("abc123", contents[1])
         smtp.return_value.close.assert_called_once()
-
-    def test_verification_email_contains_custom_html_and_plain_fallback(self):
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "YAGMAIL_USER": "sender@example.com",
-                    "YAGMAIL_PASSWORD": "test-app-password",
-                },
-            ),
-            patch("email_service.yagmail.SMTP") as smtp,
-        ):
-            sent = send_email_verification("reporter@example.com", "413078")
-
-        self.assertTrue(sent)
-        contents = smtp.return_value.send.call_args.kwargs["contents"]
-        self.assertIsInstance(contents[0], yagmail.raw)
-        self.assertIn("YOUR VERIFICATION CODE", contents[1])
-        self.assertIn("413078", contents[1])
-        self.assertIn("background:#103e3e", contents[1])
 
     def test_receipt_reports_missing_yagmail_configuration(self):
         with (
