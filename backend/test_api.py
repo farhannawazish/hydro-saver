@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from datetime import datetime, timezone
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bson import ObjectId
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -92,13 +93,14 @@ class ReportEndpointTests(unittest.TestCase):
     def setUp(self):
         self.reports = FakeReports()
         self.database = {"reports": self.reports}
+        self.background_tasks = BackgroundTasks()
         self.database_patch = patch.object(
             main, "get_database", return_value=self.database
         )
         self.database_patch.start()
         self.addCleanup(self.database_patch.stop)
         self.email_patch = patch.object(main, "send_report_receipt", return_value=True)
-        self.email_patch.start()
+        self.email_mock = self.email_patch.start()
         self.addCleanup(self.email_patch.stop)
         self.status_email_patch = patch.object(
             main, "send_report_status_update", return_value=True
@@ -116,13 +118,17 @@ class ReportEndpointTests(unittest.TestCase):
                 latitude=25.5941,
                 longitude=85.1376,
                 location_accuracy_meters=12.4,
-            )
+            ),
+            self.background_tasks,
         )
         listed = main.get_reports()
 
         self.assertEqual(created["report_id"], str(self.reports.report_id))
         self.assertEqual(self.reports.inserted_document["area"], "north")
-        self.assertTrue(created["email_sent"])
+        self.assertTrue(created["email_queued"])
+        self.email_mock.assert_not_called()
+        asyncio.run(self.background_tasks())
+        self.email_mock.assert_called_once()
         self.assertEqual(created["created_at"], self.reports.inserted_document["created_at"].isoformat())
         self.assertEqual(self.reports.inserted_document["latitude"], 25.5941)
         self.assertEqual(self.reports.inserted_document["longitude"], 85.1376)
@@ -168,6 +174,21 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(request_code.status_code, 404)
         self.assertEqual(confirm_code.status_code, 404)
 
+    def test_report_api_accepts_email_without_verification_and_queues_receipt(self):
+        response = TestClient(main.app).post(
+            "/api/reports",
+            json={
+                "issue_type": "leak",
+                "area": "north",
+                "description": "pipe leak",
+                "reporter_email": "reporter@example.com",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["email_queued"])
+        self.assertNotIn("email_sent", response.json())
+
     def test_dashboard_and_issue_analytics_shapes(self):
         self.assertEqual(
             main.dashboard_stats(),
@@ -205,23 +226,27 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 400)
         get_database.assert_not_called()
 
-    def test_email_failure_keeps_saved_report_and_returns_tracking_id(self):
-        with patch.object(main, "send_report_receipt", return_value=False):
+    def test_receipt_email_is_queued_after_report_is_saved(self):
+        with patch.object(main, "send_report_receipt", return_value=False) as send_email:
             result = main.create_report(
                 main.ReportCreate(
                     issue_type="leak",
                     area="north",
                     description="pipe leak",
                     reporter_email="reporter@example.com",
-                )
+                ),
+                self.background_tasks,
             )
 
         self.assertEqual(result["report_id"], str(self.reports.report_id))
-        self.assertFalse(result["email_sent"])
+        self.assertTrue(result["email_queued"])
+        send_email.assert_not_called()
         self.assertEqual(
             self.reports.inserted_document["reporter_email"],
             "reporter@example.com",
         )
+        asyncio.run(self.background_tasks())
+        send_email.assert_called_once()
 
     def test_daily_email_report_limit(self):
         self.reports.recent_report_count = main.DAILY_REPORT_LIMIT
@@ -232,7 +257,8 @@ class ReportEndpointTests(unittest.TestCase):
                     area="north",
                     description="pipe leak",
                     reporter_email="reporter@example.com",
-                )
+                ),
+                self.background_tasks,
             )
 
         self.assertEqual(raised.exception.status_code, 429)

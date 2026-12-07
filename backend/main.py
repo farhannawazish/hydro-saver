@@ -9,7 +9,7 @@ import ollama
 from bson import ObjectId
 from bson.errors import InvalidId
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, model_validator
@@ -202,7 +202,7 @@ def health_check():
 
 # Submit a new water problem report
 @app.post("/api/reports")
-def create_report(report: ReportCreate):
+def create_report(report: ReportCreate, background_tasks: BackgroundTasks):
     try:
         database = get_database()
         email = str(report.reporter_email).strip().lower()
@@ -240,7 +240,8 @@ def create_report(report: ReportCreate):
             }
         )
         report_id = str(result.inserted_id)
-        email_sent = send_report_receipt(
+        background_tasks.add_task(
+            send_report_receipt,
             recipient=str(report.reporter_email),
             report_id=report_id,
             issue_type=report.issue_type.strip(),
@@ -259,7 +260,7 @@ def create_report(report: ReportCreate):
             "message": "Water report submitted successfully",
             "report_id": report_id,
             "status": "Pending",
-            "email_sent": email_sent,
+            "email_queued": True,
             "created_at": now.isoformat(),
             "latitude": report.latitude,
             "longitude": report.longitude,

@@ -210,7 +210,7 @@ function ReportPage() {
         description: description.trim(),
         reporterEmail: reporterEmail.trim(),
         reporterName: reporterName.trim() || 'Anonymous',
-        emailSent: data.email_sent === true,
+        emailQueued: data.email_queued === true,
         createdAt: data.created_at ?? null,
         latitude: data.latitude ?? null,
         longitude: data.longitude ?? null,
@@ -354,9 +354,9 @@ function ReportPage() {
               )}
 
               <p className="receipt-email-notice">
-                {result.emailSent
-                  ? `A detailed receipt has been sent to ${result.reporterEmail}. We will email you when the report status changes.`
-                  : `Your report is saved, but we could not email a receipt to ${result.reporterEmail}. Keep your tracking number above.`}
+                {result.emailQueued
+                  ? `Your report is saved. We are attempting to send a receipt to ${result.reporterEmail}; keep your tracking number above in case email delivery fails.`
+                  : 'Your report is saved, but a receipt email could not be queued. Keep your tracking number above.'}
               </p>
 
               <div className="receipt-actions">
