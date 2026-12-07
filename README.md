@@ -26,12 +26,6 @@ Water leakage, broken handpumps, and other water infrastructure problems can was
 - **AI:** Gemma 3 (4B) through Ollama
 - **Deployment:** Vercel (frontend), Render (backend)
 
-## 🔗 Live Demo
-
-- **Web Application:** https://hydroniq-theta.vercel.app
-- **Backend API:** https://hydroniq-api.onrender.com
-- **API Documentation:** https://hydroniq-api.onrender.com/docs
-
 > Note: The hosted backend and database support report management. The Ollama/Gemma analysis currently requires a machine where the local model is running; hosted AI analysis may be unavailable.
 
 ## Project Workflow
